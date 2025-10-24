@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Uganda Parish Temperature Heatmap</title>
+    <script src='https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js'></script>
+    <link href='https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css' rel='stylesheet' />
+    <style>
+        body { margin: 0; padding: 0; font-family: Arial, sans-serif; }
+        #map { position: absolute; top: 80px; bottom: 0; width: 100%; }
+        #info { 
+            position: absolute; 
+            top: 10px; 
+            left: 10px; 
+            background: white; 
+            padding: 15px; 
+            border-radius: 8px; 
+            z-index: 1;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            max-width: 400px;
+        }
+        .info-title {
+            font-weight: bold;
+            font-size: 18px;
+            margin-bottom: 10px;
+        }
+        #status {
+            font-size: 14px;
+            color: #666;
+            margin-top: 5px;
+        }
+        .loading {
+            color: #667eea;
+        }
+        .success {
+            color: #4CAF50;
+        }
+        .error {
+            color: #f44336;
+        }
+        #legend {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            z-index: 1;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+        }
+        .legend-title {
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+        .legend-scale {
+            display: flex;
+            height: 20px;
+            width: 200px;
+            background: linear-gradient(to right, 
+                rgb(33,102,172), 
+                rgb(103,169,207), 
+                rgb(209,229,240),
+                rgb(253,219,199), 
+                rgb(239,138,98), 
+                rgb(178,24,43));
+            border-radius: 3px;
+        }
+        .legend-labels {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 5px;
+            font-size: 12px;
+        }
+        #refresh-btn {
+            margin-top: 10px;
+            padding: 8px 16px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        #refresh-btn:hover {
+            opacity: 0.9;
+        }
+        #refresh-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        #export-btn:hover, #import-btn:hover {
+            opacity: 0.9;
+        }
+        #export-btn:disabled, #import-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .api-info {
+            font-size: 12px;
+            color: #999;
+            margin-top: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div id='info'>
+        <div class="info-title">🌡️ Uganda Parish Temperature Map</div>
+        <div id="status" class="loading">Loading parish data...</div>
+        <div style="margin: 10px 0;">
+            <label style="font-size: 14px;">
+                <input type="radio" name="tempType" value="current" checked onchange="toggleTempType(this.value)">
+                Current Temperature
+            </label>
+            <br>
+            <label style="font-size: 14px; margin-top: 5px; display: inline-block;">
+                <input type="radio" name="tempType" value="annual" onchange="toggleTempType(this.value)">
+                Annual Mean (2019-2024)
+            </label>
+        </div>
+        <button id="refresh-btn" onclick="refreshData()">🔄 Refresh Data</button>
+        <button id="export-btn" onclick="exportData()" style="margin-left: 10px; padding: 8px 16px; background: #4CAF50; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px;">💾 Export JSON</button>
+        <button id="import-btn" onclick="document.getElementById('import-file').click()" style="margin-left: 5px; padding: 8px 16px; background: #2196F3; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px;">📂 Import JSON</button>
+        <input type="file" id="import-file" accept=".json" style="display: none;" onchange="importData(event)">
+        <div class="api-info">Data from Open-Meteo API (cached locally)</div>
+    </div>
+    <div id='legend'>
+        <div class="legend-title">Temperature (°C)</div>
+        <div class="legend-scale"></div>
+        <div class="legend-labels">
+            <span>15°C</span>
+            <span>22°C</span>
+            <span>30°C</span>
+        </div>
+    </div>
+    <div id='map'></div>
+    <script>
+        mapboxgl.accessToken = 'pk.eyJ1Ijoia2lqYW5pIiwiYSI6ImNtODFkeDdhcTE0bmsya3M1cXRhcDA0cnEifQ.TaqkLzoIOZ2ZRiycjOL33Q';
+
+        const map = new mapboxgl.Map({
+            container: 'map',
+            style: 'mapbox://styles/mapbox/light-v11',
+            center: [32.5, 1.4],
+            zoom: 7
+        });
+
+        let parishData = [];
+        let isLoading = false;
+        let useAnnualMean = false; // Toggle between current temp and annual mean
+        const CACHE_KEY = 'uganda_parish_temperatures';
+        const CACHE_VERSION = '2019-2024-v1';
+
+        // Save temperature data to localStorage
+        function saveToCache() {
+            try {
+                const cacheData = {
+                    version: CACHE_VERSION,
+                    timestamp: new Date().toISOString(),
+                    parishes: parishData.map(p => ({
+                        name: p.name,
+                        gid: p.gid,
+                        district: p.district,
+                        subcounty: p.subcounty,
+                        lat: p.lat,
+                        lon: p.lon,
+                        currentTemp: p.currentTemp,
+                        annualMean: p.annualMean
+                    }))
+                };
+                localStorage.setItem(CACHE_KEY, JSON.stringify(cacheData));
+                console.log('Data saved to cache');
+            } catch (error) {
+                console.error('Error saving to cache:', error);
+            }
+        }
+
+        // Load temperature data from localStorage
+        function loadFromCache() {
+            try {
+                const cached = localStorage.getItem(CACHE_KEY);
+                if (cached) {
+                    const cacheData = JSON.parse(cached);
+                    if (cacheData.version === CACHE_VERSION) {
+                        console.log(`Loaded cached data from ${cacheData.timestamp}`);
+                        return cacheData.parishes;
+                    }
+                }
+            } catch (error) {
+                console.error('Error loading from cache:', error);
+            }
+            return null;
+        }
+
+        // Export data as JSON file
+        function exportData() {
+            const exportData = {
+                version: CACHE_VERSION,
+                exportDate: new Date().toISOString(),
+                parishes: parishData.map(p => ({
+                    name: p.name,
+                    gid: p.gid,
+                    district: p.district,
+                    subcounty: p.subcounty,
+                    lat: p.lat,
+                    lon: p.lon,
+                    currentTemp: p.currentTemp,
+                    annualMean: p.annualMean
+                }))
+            };
+            
+            const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `uganda_parish_temperatures_${new Date().toISOString().split('T')[0]}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            
+            updateStatus('Data exported successfully!', 'success');
+        }
+
+        // Import data from JSON file
+        function importData(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const importedData = JSON.parse(e.target.result);
+                    
+                    if (importedData.parishes && Array.isArray(importedData.parishes)) {
+                        // Merge imported data with existing parish data
+                        parishData.forEach(parish => {
+                            const imported = importedData.parishes.find(p => p.gid === parish.gid);
+                            if (imported) {
+                                parish.currentTemp = imported.currentTemp;
+                                parish.annualMean = imported.annualMean;
+                                parish.temperature = useAnnualMean ? imported.annualMean : imported.currentTemp;
+                            }
+                        });
+                        
+                        saveToCache();
+                        updateMap();
+                        updateStatus(`Imported data for ${importedData.parishes.length} parishes`, 'success');
+                    } else {
+                        updateStatus('Invalid JSON format', 'error');
+                    }
+                } catch (error) {
+                    console.error('Error importing data:', error);
+                    updateStatus('Error importing data', 'error');
+                }
+            };
+            reader.readAsText(file);
+            
+            // Reset file input
+            event.target.value = '';
+        }
+
+        // Calculate centroid for any polygon/multipolygon
+        function calculateCentroid(geometry) {
+            let coords = [];
+            
+            // Handle both Polygon and MultiPolygon
+            if (geometry.type === 'Polygon') {
+                coords = geometry.coordinates[0];
+            } else if (geometry.type === 'MultiPolygon') {
+                // Use the first polygon of the multipolygon
+                coords = geometry.coordinates[0][0];
+            }
+            
+            if (!coords || coords.length === 0) {
+                return { lat: null, lon: null };
+            }
+            
+            let sumLat = 0, sumLon = 0, count = 0;
+            
+            coords.forEach(coord => {
+                if (Array.isArray(coord) && coord.length >= 2) {
+                    const lon = parseFloat(coord[0]);
+                    const lat = parseFloat(coord[1]);
+                    if (!isNaN(lon) && !isNaN(lat)) {
+                        sumLon += lon;
+                        sumLat += lat;
+                        count++;
+                    }
+                }
+            });
+            
+            if (count === 0) {
+                return { lat: null, lon: null };
+            }
+            
+            return {
+                lon: sumLon / count,
+                lat: sumLat / count
+            };
+        }
+
+        // Extract parishes with their center coordinates from GeoJSON
+        async function loadParishes() {
+            try {
+                updateStatus('Loading parish boundaries...', 'loading');
+                const response = await fetch('parishes.geojson');
+                const geojson = await response.json();
+                
+                // Process each parish (NAME_4)
+                const parishes = {};
+                
+                geojson.features.forEach(feature => {
+                    const parishName = feature.properties.NAME_4;
+                    const parishID = feature.properties.GID_4; // Use unique GID_4 as key
+                    
+                    if (!parishes[parishID] && feature.geometry) {
+                        // Calculate centroid of the polygon
+                        const centroid = calculateCentroid(feature.geometry);
+                        
+                        // Only add if we got valid coordinates
+                        if (centroid.lat !== null && centroid.lon !== null) {
+                            parishes[parishID] = {
+                                name: parishName,
+                                gid: parishID,
+                                district: feature.properties.NAME_1,
+                                subcounty: feature.properties.NAME_3,
+                                lat: centroid.lat,
+                                lon: centroid.lon,
+                                country: feature.properties.COUNTRY
+                            };
+                        }
+                    }
+                });
+                
+                parishData = Object.values(parishes);
+                console.log(`Found ${parishData.length} valid parishes`);
+                
+                // Try to load cached data
+                const cachedData = loadFromCache();
+                if (cachedData) {
+                    // Merge cached data with parish data
+                    parishData.forEach(parish => {
+                        const cached = cachedData.find(p => p.gid === parish.gid);
+                        if (cached) {
+                            parish.currentTemp = cached.currentTemp;
+                            parish.annualMean = cached.annualMean;
+                            parish.temperature = cached.currentTemp; // Default to current
+                        }
+                    });
+                    
+                    const parishesWithData = parishData.filter(p => p.currentTemp || p.annualMean).length;
+                    updateStatus(`Loaded cached data for ${parishesWithData} parishes`, 'success');
+                    updateMap();
+                } else {
+                    // Fetch temperature data for all parishes
+                    await fetchTemperatures();
+                }
+                
+            } catch (error) {
+                console.error('Error loading parishes:', error);
+                updateStatus('Error loading parish data', 'error');
+            }
+        }
+
+        // Fetch temperature data using Open-Meteo API (current or annual mean)
+        async function fetchTemperatures(forceRefresh = false) {
+            if (isLoading) return;
+            isLoading = true;
+            
+            const typeText = useAnnualMean ? 'annual mean temperatures' : 'current temperatures';
+            const dataField = useAnnualMean ? 'annualMean' : 'currentTemp';
+            
+            // Filter parishes that need data
+            let parishesToFetch = forceRefresh ? parishData : parishData.filter(p => !p[dataField]);
+            
+            if (parishesToFetch.length === 0) {
+                updateStatus(`All parishes already have ${typeText}`, 'success');
+                isLoading = false;
+                document.getElementById('refresh-btn').disabled = false;
+                return;
+            }
+            
+            updateStatus(`Fetching ${typeText} for ${parishesToFetch.length} parishes...`, 'loading');
+            document.getElementById('refresh-btn').disabled = true;
+            
+            try {
+                // Smaller batches and longer delays to respect API limits
+                const batchSize = 5;
+                const batches = [];
+                
+                for (let i = 0; i < parishesToFetch.length; i += batchSize) {
+                    batches.push(parishesToFetch.slice(i, i + batchSize));
+                }
+                
+                let successCount = 0;
+                let batchCount = 0;
+                let rateLimitHit = false;
+                
+                for (let batch of batches) {
+                    const promises = batch.map(parish => {
+                        let apiUrl;
+                        
+                        if (useAnnualMean) {
+                            // Fetch historical data from 2019 to current date
+                            const endDate = new Date();
+                            const start = '2019-01-01';
+                            const end = endDate.toISOString().split('T')[0];
+                            
+                            apiUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${parish.lat}&longitude=${parish.lon}&start_date=${start}&end_date=${end}&daily=temperature_2m_mean&timezone=auto`;
+                        } else {
+                            // Fetch current temperature
+                            apiUrl = `https://api.open-meteo.com/v1/forecast?latitude=${parish.lat}&longitude=${parish.lon}&current=temperature_2m&timezone=auto`;
+                        }
+                        
+                        return fetch(apiUrl)
+                            .then(res => res.json())
+                            .then(data => {
+                                // Check for rate limit error
+                                if (data.error && data.reason && data.reason.includes('limit')) {
+                                    rateLimitHit = true;
+                                    console.warn('Rate limit hit');
+                                    return;
+                                }
+                                
+                                if (useAnnualMean) {
+                                    // Calculate annual mean from daily data
+                                    if (data.daily && data.daily.temperature_2m_mean) {
+                                        const temps = data.daily.temperature_2m_mean.filter(t => t !== null);
+                                        if (temps.length > 0) {
+                                            const sum = temps.reduce((a, b) => a + b, 0);
+                                            parish.temperature = sum / temps.length;
+                                            parish.annualMean = parish.temperature;
+                                            successCount++;
+                                        } else {
+                                            parish.temperature = null;
+                                        }
+                                    } else {
+                                        parish.temperature = null;
+                                    }
+                                } else {
+                                    // Current temperature
+                                    if (data.current && data.current.temperature_2m !== undefined) {
+                                        parish.temperature = data.current.temperature_2m;
+                                        parish.currentTemp = parish.temperature;
+                                        successCount++;
+                                    } else {
+                                        parish.temperature = null;
+                                    }
+                                }
+                            })
+                            .catch(err => {
+                                console.error(`Error fetching temp for ${parish.name}:`, err);
+                                parish.temperature = null;
+                            });
+                    });
+                    
+                    await Promise.all(promises);
+                    
+                    // Save progress to cache after each batch
+                    saveToCache();
+                    
+                    // Update progress
+                    batchCount++;
+                    updateStatus(`Fetching ${typeText}... ${successCount}/${parishesToFetch.length} parishes (${Math.round(batchCount/batches.length*100)}%)`, 'loading');
+                    
+                    // Stop if rate limit is hit
+                    if (rateLimitHit) {
+                        updateStatus(`Rate limit hit. Saved ${successCount} parishes. Wait 60s and refresh.`, 'error');
+                        break;
+                    }
+                    
+                    // Longer delay between batches to respect API limits (2-3 seconds)
+                    if (batches.indexOf(batch) < batches.length - 1) {
+                        await new Promise(resolve => setTimeout(resolve, 2500));
+                    }
+                }
+                
+                if (!rateLimitHit) {
+                    const tempType = useAnnualMean ? 'annual mean temps' : 'current temps';
+                    updateStatus(`Loaded ${tempType} for ${successCount}/${parishesToFetch.length} parishes`, 'success');
+                }
+                updateMap();
+                
+            } catch (error) {
+                console.error('Error fetching temperatures:', error);
+                updateStatus('Error fetching temperature data', 'error');
+            } finally {
+                isLoading = false;
+                document.getElementById('refresh-btn').disabled = false;
+            }
+        }
+
+        // Create GeoJSON from parish temperature data
+        function createGeoJSON() {
+            const features = parishData
+                .filter(parish => parish.temperature !== null)
+                .map(parish => ({
+                    type: 'Feature',
+                    geometry: {
+                        type: 'Point',
+                        coordinates: [parish.lon, parish.lat]
+                    },
+                    properties: {
+                        name: parish.name,
+                        district: parish.district,
+                        subcounty: parish.subcounty,
+                        temp: parish.temperature,
+                        lat: parish.lat,
+                        lon: parish.lon
+                    }
+                }));
+
+            return {
+                type: 'FeatureCollection',
+                features: features
+            };
+        }
+
+        // Update map with temperature data
+        function updateMap() {
+            const geojsonData = createGeoJSON();
+            
+            if (geojsonData.features.length === 0) {
+                console.warn('No temperature data to display');
+                return;
+            }
+            
+            if (map.getSource('parish-temps')) {
+                map.getSource('parish-temps').setData(geojsonData);
+            } else {
+                // First time - add source and layers
+                map.addSource('parish-temps', {
+                    type: 'geojson',
+                    data: geojsonData
+                });
+
+                // Heatmap layer - unified continuous appearance
+                map.addLayer({
+                    id: 'temps-heat',
+                    type: 'heatmap',
+                    source: 'parish-temps',
+                    maxzoom: 15,
+                    paint: {
+                        'heatmap-weight': [
+                            'interpolate',
+                            ['linear'],
+                            ['get', 'temp'],
+                            15, 0.5,
+                            22, 1,
+                            30, 1.5
+                        ],
+                        'heatmap-intensity': [
+                            'interpolate',
+                            ['linear'],
+                            ['zoom'],
+                            0, 1.2,
+                            7, 1.5,
+                            11, 2,
+                            15, 2.5
+                        ],
+                        'heatmap-color': [
+                            'interpolate',
+                            ['linear'],
+                            ['heatmap-density'],
+                            0, 'rgba(33,102,172,0)',
+                            0.1, 'rgba(33,102,172,0.6)',
+                            0.3, 'rgb(103,169,207)',
+                            0.5, 'rgb(209,229,240)',
+                            0.6, 'rgb(253,219,199)',
+                            0.75, 'rgb(239,138,98)',
+                            0.9, 'rgb(214,96,77)',
+                            1, 'rgb(178,24,43)'
+                        ],
+                        'heatmap-radius': [
+                            'interpolate',
+                            ['linear'],
+                            ['zoom'],
+                            0, 80,
+                            7, 100,
+                            11, 120,
+                            15, 150
+                        ],
+                        'heatmap-opacity': [
+                            'interpolate',
+                            ['linear'],
+                            ['zoom'],
+                            0, 0.9,
+                            11, 0.85,
+                            15, 0.7
+                        ]
+                    }
+                }, 'waterway-label');
+
+                // Circle layer for individual parishes (only visible at high zoom)
+                map.addLayer({
+                    id: 'parish-points',
+                    type: 'circle',
+                    source: 'parish-temps',
+                    minzoom: 10,
+                    paint: {
+                        'circle-radius': [
+                            'interpolate',
+                            ['linear'],
+                            ['zoom'],
+                            10, 6,
+                            15, 18
+                        ],
+                        'circle-color': [
+                            'interpolate',
+                            ['linear'],
+                            ['get', 'temp'],
+                            15, '#0066cc',
+                            18, '#00cccc',
+                            22, '#ffff00',
+                            26, '#ff9900',
+                            30, '#cc0000'
+                        ],
+                        'circle-opacity': [
+                            'interpolate',
+                            ['linear'],
+                            ['zoom'],
+                            10, 0,
+                            11, 0.5,
+                            15, 0.8
+                        ],
+                        'circle-stroke-width': [
+                            'interpolate',
+                            ['linear'],
+                            ['zoom'],
+                            10, 1,
+                            15, 2
+                        ],
+                        'circle-stroke-color': '#ffffff',
+                        'circle-stroke-opacity': 0.8
+                    }
+                }, 'waterway-label');
+
+                // Add labels for parish names (only at high zoom)
+                map.addLayer({
+                    id: 'parish-labels',
+                    type: 'symbol',
+                    source: 'parish-temps',
+                    minzoom: 10,
+                    layout: {
+                        'text-field': ['get', 'name'],
+                        'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'],
+                        'text-size': [
+                            'interpolate',
+                            ['linear'],
+                            ['zoom'],
+                            10, 10,
+                            15, 14
+                        ],
+                        'text-offset': [0, 1.8],
+                        'text-anchor': 'top'
+                    },
+                    paint: {
+                        'text-color': '#333',
+                        'text-halo-color': '#fff',
+                        'text-halo-width': 2,
+                        'text-opacity': [
+                            'interpolate',
+                            ['linear'],
+                            ['zoom'],
+                            10, 0,
+                            11, 0.8,
+                            15, 1
+                        ]
+                    }
+                });
+
+                // Add popup on click for both heatmap and parish points
+                const handleClick = (e) => {
+                    if (e.features.length > 0) {
+                        const coordinates = e.features[0].geometry.coordinates.slice();
+                        const props = e.features[0].properties;
+                        
+                        const tempLabel = useAnnualMean ? 'Annual Mean Temperature' : 'Current Temperature';
+                        
+                        new mapboxgl.Popup()
+                            .setLngLat(coordinates)
+                            .setHTML(`
+                                <div style="padding: 8px;">
+                                    <strong style="font-size: 16px;">${props.name}</strong><br>
+                                    <small style="color: #666;">
+                                        ${props.subcounty}, ${props.district}<br>
+                                    </small>
+                                    <div style="font-size: 26px; color: #667eea; font-weight: bold; margin: 10px 0;">
+                                        ${props.temp.toFixed(1)}°C
+                                    </div>
+                                    <small style="color: #666;">
+                                        ${tempLabel}<br>
+                                        Lat: ${props.lat.toFixed(3)}, Lon: ${props.lon.toFixed(3)}
+                                    </small>
+                                </div>
+                            `)
+                            .addTo(map);
+                    }
+                };
+
+                map.on('click', 'temps-heat', handleClick);
+                map.on('click', 'parish-points', handleClick);
+
+                // Change cursor on hover
+                map.on('mouseenter', 'temps-heat', () => {
+                    map.getCanvas().style.cursor = 'pointer';
+                });
+
+                map.on('mouseleave', 'temps-heat', () => {
+                    map.getCanvas().style.cursor = '';
+                });
+
+                map.on('mouseenter', 'parish-points', () => {
+                    map.getCanvas().style.cursor = 'pointer';
+                });
+
+                map.on('mouseleave', 'parish-points', () => {
+                    map.getCanvas().style.cursor = '';
+                });
+            }
+        }
+
+        // Update status message
+        function updateStatus(message, type) {
+            const statusEl = document.getElementById('status');
+            statusEl.textContent = message;
+            statusEl.className = type;
+        }
+
+        // Toggle between current temperature and annual mean
+        function toggleTempType(type) {
+            useAnnualMean = (type === 'annual');
+            
+            // Check if we already have the data cached
+            const dataField = useAnnualMean ? 'annualMean' : 'currentTemp';
+            const hasData = parishData.some(p => p[dataField] !== undefined && p[dataField] !== null);
+            
+            if (hasData) {
+                // Use cached data
+                parishData.forEach(parish => {
+                    parish.temperature = parish[dataField];
+                });
+                updateMap();
+                const tempType = useAnnualMean ? 'annual mean temps' : 'current temps';
+                updateStatus(`Showing ${tempType} (cached)`, 'success');
+            } else {
+                // Fetch new data
+                fetchTemperatures();
+            }
+        }
+
+        // Refresh data function
+        function refreshData() {
+            fetchTemperatures(false); // Continue from where we left off
+        }
+
+        // Initialize
+        map.on('load', () => {
+            loadParishes();
+            map.addControl(new mapboxgl.NavigationControl());
+        });
+    </script>
+</body>
+</html>

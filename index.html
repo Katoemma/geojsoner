@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoJSON Parish Search</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            opacity: 0.9;
+            font-size: 1.1rem;
+        }
+
+        .search-section {
+            padding: 30px;
+            border-bottom: 2px solid #f0f0f0;
+        }
+
+        .search-box {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        #searchInput {
+            flex: 1;
+            padding: 15px;
+            font-size: 1rem;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        #searchInput:focus {
+            border-color: #667eea;
+        }
+
+        #searchBtn {
+            padding: 15px 30px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+
+        #searchBtn:hover {
+            transform: translateY(-2px);
+        }
+
+        #searchBtn:active {
+            transform: translateY(0);
+        }
+
+        .suggestions {
+            max-height: 200px;
+            overflow-y: auto;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            background: #f9f9f9;
+            display: none;
+        }
+
+        .suggestions.active {
+            display: block;
+        }
+
+        .suggestion-item {
+            padding: 10px 15px;
+            cursor: pointer;
+            border-bottom: 1px solid #e0e0e0;
+            transition: background 0.2s;
+        }
+
+        .suggestion-item:last-child {
+            border-bottom: none;
+        }
+
+        .suggestion-item:hover {
+            background: #667eea;
+            color: white;
+        }
+
+        .results-section {
+            padding: 30px;
+        }
+
+        .result-card {
+            background: #f9f9f9;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+
+        .result-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+
+        .result-title {
+            font-size: 1.5rem;
+            color: #333;
+            font-weight: bold;
+        }
+
+        .badge {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-size: 0.9rem;
+        }
+
+        .result-details {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        .detail-item {
+            background: white;
+            padding: 12px;
+            border-radius: 6px;
+            border-left: 4px solid #667eea;
+        }
+
+        .detail-label {
+            font-size: 0.85rem;
+            color: #666;
+            margin-bottom: 5px;
+        }
+
+        .detail-value {
+            font-size: 1.1rem;
+            color: #333;
+            font-weight: 500;
+        }
+
+        .coordinates-section {
+            margin-top: 20px;
+        }
+
+        .coordinates-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .coordinates-title {
+            font-size: 1.2rem;
+            color: #333;
+            font-weight: bold;
+        }
+
+        .btn-copy {
+            padding: 8px 15px;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: background 0.3s;
+        }
+
+        .btn-copy:hover {
+            background: #45a049;
+        }
+
+        .coordinates-box {
+            background: #2d2d2d;
+            color: #f0f0f0;
+            padding: 15px;
+            border-radius: 6px;
+            max-height: 300px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            line-height: 1.6;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+        }
+
+        .empty-state svg {
+            width: 100px;
+            height: 100px;
+            margin-bottom: 20px;
+            opacity: 0.3;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 20px;
+            color: #667eea;
+            font-size: 1.1rem;
+        }
+
+        .error {
+            background: #ffebee;
+            color: #c62828;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border-left: 4px solid #c62828;
+        }
+
+        .stats {
+            display: flex;
+            gap: 20px;
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 2px solid #e0e0e0;
+        }
+
+        .stat-item {
+            flex: 1;
+            text-align: center;
+            background: white;
+            padding: 15px;
+            border-radius: 6px;
+        }
+
+        .stat-value {
+            font-size: 1.8rem;
+            font-weight: bold;
+            color: #667eea;
+        }
+
+        .stat-label {
+            font-size: 0.9rem;
+            color: #666;
+            margin-top: 5px;
+        }
+
+        /* Scrollbar styling */
+        ::-webkit-scrollbar {
+            width: 10px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 5px;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #667eea;
+            border-radius: 5px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #764ba2;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🗺️ Parish Polygon Search</h1>
+            <p>Search for parishes and view their polygon data</p>
+        </div>
+
+        <div class="search-section">
+            <div class="search-box">
+                <input 
+                    type="text" 
+                    id="searchInput" 
+                    placeholder="Type parish name (e.g., Ludara, Abuku)..."
+                    autocomplete="off"
+                />
+                <button id="searchBtn">Search</button>
+            </div>
+            <div id="suggestions" class="suggestions"></div>
+        </div>
+
+        <div class="results-section">
+            <div id="loadingState" class="loading" style="display: none;">
+                Loading GeoJSON data...
+            </div>
+            <div id="errorState" style="display: none;"></div>
+            <div id="emptyState" class="empty-state">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                </svg>
+                <h2>Search for a Parish</h2>
+                <p>Enter a parish name above to view its polygon data</p>
+            </div>
+            <div id="results"></div>
+        </div>
+    </div>
+
+    <script>
+        let geojsonData = null;
+        let allShapeNames = [];
+
+        // Load GeoJSON data when page loads
+        async function loadGeoJSON() {
+            const loadingState = document.getElementById('loadingState');
+            const errorState = document.getElementById('errorState');
+            const emptyState = document.getElementById('emptyState');
+            
+            try {
+                loadingState.style.display = 'block';
+                emptyState.style.display = 'none';
+                
+                const response = await fetch('parishes.geojson');
+                if (!response.ok) {
+                    throw new Error('Failed to load GeoJSON file');
+                }
+                
+                geojsonData = await response.json();
+                
+                // Extract all shape names for autocomplete
+                allShapeNames = geojsonData.features.map(f => f.properties.shapeName).sort();
+                
+                loadingState.style.display = 'none';
+                emptyState.style.display = 'block';
+                
+                console.log(`Loaded ${geojsonData.features.length} features`);
+            } catch (error) {
+                loadingState.style.display = 'none';
+                errorState.innerHTML = `<div class="error">Error loading GeoJSON: ${error.message}</div>`;
+                errorState.style.display = 'block';
+                console.error('Error loading GeoJSON:', error);
+            }
+        }
+
+        // Search functionality
+        function searchShape(searchTerm) {
+            const results = document.getElementById('results');
+            const emptyState = document.getElementById('emptyState');
+            const errorState = document.getElementById('errorState');
+            
+            if (!geojsonData) {
+                errorState.innerHTML = '<div class="error">GeoJSON data not loaded yet. Please wait.</div>';
+                errorState.style.display = 'block';
+                return;
+            }
+
+            errorState.style.display = 'none';
+            
+            if (!searchTerm.trim()) {
+                results.innerHTML = '';
+                emptyState.style.display = 'block';
+                return;
+            }
+
+            const searchLower = searchTerm.toLowerCase();
+            const matchedFeatures = geojsonData.features.filter(feature => 
+                feature.properties.shapeName.toLowerCase().includes(searchLower)
+            );
+
+            emptyState.style.display = 'none';
+
+            if (matchedFeatures.length === 0) {
+                results.innerHTML = `
+                    <div class="empty-state">
+                        <h2>No Results Found</h2>
+                        <p>No parishes found matching "${searchTerm}"</p>
+                    </div>
+                `;
+                return;
+            }
+
+            results.innerHTML = matchedFeatures.map(feature => createResultCard(feature)).join('');
+        }
+
+        function createResultCard(feature) {
+            const props = feature.properties;
+            const geom = feature.geometry;
+            
+            // Calculate stats
+            const coordinateCount = geom.coordinates[0].length;
+            const bounds = calculateBounds(geom.coordinates[0]);
+            
+            return `
+                <div class="result-card">
+                    <div class="result-header">
+                        <div class="result-title">${props.shapeName}</div>
+                        <div class="badge">${props.shapeType}</div>
+                    </div>
+                    
+                    <div class="result-details">
+                        <div class="detail-item">
+                            <div class="detail-label">Shape ID</div>
+                            <div class="detail-value">${props.shapeID}</div>
+                        </div>
+                        <div class="detail-item">
+                            <div class="detail-label">Shape ISO</div>
+                            <div class="detail-value">${props.shapeISO || 'N/A'}</div>
+                        </div>
+                        <div class="detail-item">
+                            <div class="detail-label">Group</div>
+                            <div class="detail-value">${props.shapeGroup}</div>
+                        </div>
+                        <div class="detail-item">
+                            <div class="detail-label">Geometry Type</div>
+                            <div class="detail-value">${geom.type}</div>
+                        </div>
+                    </div>
+
+                    <div class="stats">
+                        <div class="stat-item">
+                            <div class="stat-value">${coordinateCount}</div>
+                            <div class="stat-label">Coordinates</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value">${bounds.minLat.toFixed(4)}°</div>
+                            <div class="stat-label">Min Latitude</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value">${bounds.maxLat.toFixed(4)}°</div>
+                            <div class="stat-label">Max Latitude</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value">${bounds.minLon.toFixed(4)}°</div>
+                            <div class="stat-label">Min Longitude</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value">${bounds.maxLon.toFixed(4)}°</div>
+                            <div class="stat-label">Max Longitude</div>
+                        </div>
+                    </div>
+
+                    <div class="coordinates-section">
+                        <div class="coordinates-header">
+                            <div class="coordinates-title">Polygon Coordinates</div>
+                            <button class="btn-copy" onclick="copyToClipboard('${props.shapeName}')">
+                                📋 Copy JSON
+                            </button>
+                        </div>
+                        <div class="coordinates-box">
+                            <pre>${JSON.stringify(geom, null, 2)}</pre>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function calculateBounds(coordinates) {
+            let minLat = Infinity, maxLat = -Infinity;
+            let minLon = Infinity, maxLon = -Infinity;
+            
+            coordinates.forEach(coord => {
+                const [lon, lat] = coord;
+                minLat = Math.min(minLat, lat);
+                maxLat = Math.max(maxLat, lat);
+                minLon = Math.min(minLon, lon);
+                maxLon = Math.max(maxLon, lon);
+            });
+            
+            return { minLat, maxLat, minLon, maxLon };
+        }
+
+        function copyToClipboard(shapeName) {
+            const feature = geojsonData.features.find(f => f.properties.shapeName === shapeName);
+            if (feature) {
+                const text = JSON.stringify(feature.geometry, null, 2);
+                navigator.clipboard.writeText(text).then(() => {
+                    alert('Polygon data copied to clipboard!');
+                }).catch(err => {
+                    console.error('Failed to copy:', err);
+                });
+            }
+        }
+
+        // Autocomplete functionality
+        function showSuggestions(searchTerm) {
+            const suggestionsDiv = document.getElementById('suggestions');
+            
+            if (!searchTerm.trim() || !geojsonData) {
+                suggestionsDiv.classList.remove('active');
+                return;
+            }
+
+            const searchLower = searchTerm.toLowerCase();
+            const matches = allShapeNames
+                .filter(name => name.toLowerCase().includes(searchLower))
+                .slice(0, 10); // Limit to 10 suggestions
+
+            if (matches.length === 0) {
+                suggestionsDiv.classList.remove('active');
+                return;
+            }
+
+            suggestionsDiv.innerHTML = matches
+                .map(name => `<div class="suggestion-item" data-name="${name}">${name}</div>`)
+                .join('');
+            suggestionsDiv.classList.add('active');
+
+            // Add click handlers to suggestions
+            document.querySelectorAll('.suggestion-item').forEach(item => {
+                item.addEventListener('click', function() {
+                    const name = this.getAttribute('data-name');
+                    document.getElementById('searchInput').value = name;
+                    suggestionsDiv.classList.remove('active');
+                    searchShape(name);
+                });
+            });
+        }
+
+        // Event listeners
+        document.getElementById('searchInput').addEventListener('input', function() {
+            showSuggestions(this.value);
+        });
+
+        document.getElementById('searchInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                document.getElementById('suggestions').classList.remove('active');
+                searchShape(this.value);
+            }
+        });
+
+        document.getElementById('searchBtn').addEventListener('click', function() {
+            const searchTerm = document.getElementById('searchInput').value;
+            document.getElementById('suggestions').classList.remove('active');
+            searchShape(searchTerm);
+        });
+
+        // Hide suggestions when clicking outside
+        document.addEventListener('click', function(e) {
+            if (!e.target.closest('.search-section')) {
+                document.getElementById('suggestions').classList.remove('active');
+            }
+        });
+
+        // Load GeoJSON on page load
+        loadGeoJSON();
+    </script>
+</body>
+</html>
+
